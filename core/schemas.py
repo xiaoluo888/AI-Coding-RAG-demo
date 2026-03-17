@@ -7,6 +7,7 @@ from langchain_core.documents import Document
 
 class FormattedResponse(TypedDict, total=False):
     answer: str
+    reasoning: str
     sources: list[dict[str, Any]]
 
 
@@ -19,4 +20,5 @@ class GraphState(TypedDict, total=False):
     question: str
     retrieved_docs: list[Document]
     answer: str
+    reasoning: str
     formatted_response: FormattedResponse

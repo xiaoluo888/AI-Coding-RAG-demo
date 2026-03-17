@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
 from config import settings
-from core.graph import format_sources, retrieve_documents
+from core.graph import build_rag_graph
 from core.loader import load_documents_from_paths
-from core.rag_chain import stream_answer_events
 from core.vector_store import ChromaVectorStore
 from utils.file_utils import save_uploaded_files
 
@@ -24,13 +24,18 @@ def get_vector_store() -> ChromaVectorStore:
     return ChromaVectorStore()
 
 
+@st.cache_resource(show_spinner=False)
+def get_rag_graph():
+    return build_rag_graph(get_vector_store())
+
+
 def render_sidebar() -> None:
     with st.sidebar:
         st.header("项目说明")
         st.write(
             "这是一个基于 LangChain + LangGraph + Chroma + Streamlit 的本地 RAG 演示项目。"
         )
-        st.write("工作流：`retrieve -> generate -> format_output`")
+        st.write("工作流：`retrieve -> generate -> format_output`（当前由 LangGraph 执行）")
         st.write(f"向量库目录：`{settings.vector_db_dir}`")
         st.write(f"上传目录：`{settings.upload_dir}`")
 
@@ -42,6 +47,22 @@ def render_kb_status(vector_store: ChromaVectorStore) -> None:
     col1.metric("知识库文档数", stats["unique_sources"])
     col2.metric("Chunk 总数", stats["chunk_count"])
     col3.metric("集合名称", settings.chroma_collection_name)
+
+
+def _content_to_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        text_parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                text_parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                text_parts.append(str(item.get("text", "")))
+        return "".join(text_parts)
+
+    return str(content or "")
 
 
 def handle_ingestion(vector_store: ChromaVectorStore) -> None:
@@ -73,7 +94,7 @@ def handle_ingestion(vector_store: ChromaVectorStore) -> None:
         st.rerun()
 
 
-def handle_question_answering(vector_store: ChromaVectorStore) -> None:
+def handle_question_answering(vector_store: ChromaVectorStore, rag_graph) -> None:
     st.subheader("2. 知识库问答")
 
     if vector_store.is_empty():
@@ -90,12 +111,6 @@ def handle_question_answering(vector_store: ChromaVectorStore) -> None:
             st.warning("请输入问题后再发起问答。")
             return
 
-        try:
-            docs = retrieve_documents(question=question.strip(), vector_store=vector_store)
-        except Exception as exc:  # noqa: BLE001
-            st.exception(exc)
-            return
-
         live_reasoning_slot = st.empty()
         live_answer_slot = st.empty()
         collapsed_reasoning_slot = st.empty()
@@ -110,19 +125,46 @@ def handle_question_answering(vector_store: ChromaVectorStore) -> None:
 
         reasoning_text = ""
         answer_text = ""
+        sources: list[dict[str, str]] = []
+
         try:
-            for event in stream_answer_events(question=question.strip(), documents=docs):
-                if event["type"] == "reasoning":
-                    reasoning_text += event["text"]
-                    reasoning_placeholder.markdown(reasoning_text + "▌")
-                elif event["type"] == "answer":
-                    answer_text += event["text"]
-                    answer_placeholder.markdown(answer_text + "▌")
+            for chunk in rag_graph.stream(
+                {"question": question.strip()},
+                stream_mode=["messages", "updates"],
+                version="v2",
+            ):
+                if chunk["type"] == "messages":
+                    message_chunk, metadata = chunk["data"]
+                    if metadata.get("langgraph_node") != "generate":
+                        continue
+
+                    reasoning_piece = _content_to_text(
+                        message_chunk.additional_kwargs.get("reasoning_content", "")
+                    )
+                    if reasoning_piece:
+                        reasoning_text += reasoning_piece
+                        reasoning_placeholder.markdown(reasoning_text + "▌")
+
+                    answer_piece = _content_to_text(message_chunk.content)
+                    if answer_piece:
+                        answer_text += answer_piece
+                        answer_placeholder.markdown(answer_text + "▌")
+
+                elif chunk["type"] == "updates":
+                    formatted = chunk["data"].get("format_output", {}).get(
+                        "formatted_response", {}
+                    )
+                    if formatted:
+                        answer_text = formatted.get("answer", answer_text)
+                        reasoning_text = formatted.get("reasoning", reasoning_text)
+                        sources = formatted.get("sources", sources)
         except Exception as exc:  # noqa: BLE001
             st.exception(exc)
             return
 
-        answer_placeholder.markdown(answer_text or "知识库中没有检索到相关内容，请尝试换个问法，或先补充文档。")
+        answer_placeholder.markdown(
+            answer_text or "知识库中没有检索到相关内容，请尝试换个问法，或先补充文档。"
+        )
         live_reasoning_slot.empty()
 
         with collapsed_reasoning_slot.container():
@@ -130,7 +172,6 @@ def handle_question_answering(vector_store: ChromaVectorStore) -> None:
                 st.write(reasoning_text or "本次未返回思考过程。")
 
         st.markdown("### 来源片段")
-        sources = format_sources(docs)
         if not sources:
             st.info("本次未返回来源片段。")
             return
@@ -150,6 +191,7 @@ def main() -> None:
 
     try:
         vector_store = get_vector_store()
+        rag_graph = get_rag_graph()
     except Exception as exc:  # noqa: BLE001
         st.error(f"初始化失败：{exc}")
         st.info("请先配置 `.env` 中的 DashScope / Tongyi 参数，然后刷新页面。")
@@ -161,7 +203,7 @@ def main() -> None:
     with left:
         handle_ingestion(vector_store)
     with right:
-        handle_question_answering(vector_store)
+        handle_question_answering(vector_store, rag_graph)
 
 
 if __name__ == "__main__":

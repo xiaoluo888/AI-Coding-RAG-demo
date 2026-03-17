@@ -108,9 +108,19 @@ def stream_answer_events(question: str, documents: list[Document]) -> Iterator[S
             yield {"type": "answer", "text": answer_text}
 
 
-def generate_answer(question: str, documents: list[Document]) -> str:
+def generate_answer_with_reasoning(question: str, documents: list[Document]) -> tuple[str, str]:
+    reasoning_parts: list[str] = []
     answer_parts: list[str] = []
+
     for event in stream_answer_events(question=question, documents=documents):
-        if event["type"] == "answer":
+        if event["type"] == "reasoning":
+            reasoning_parts.append(event["text"])
+        elif event["type"] == "answer":
             answer_parts.append(event["text"])
-    return "".join(answer_parts)
+
+    return "".join(answer_parts), "".join(reasoning_parts)
+
+
+def generate_answer(question: str, documents: list[Document]) -> str:
+    answer, _ = generate_answer_with_reasoning(question=question, documents=documents)
+    return answer

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from langgraph.graph import END, START, StateGraph
 
-from core.rag_chain import generate_answer
+from core.rag_chain import generate_answer_with_reasoning
 from core.schemas import GraphState
 from core.vector_store import ChromaVectorStore
 
@@ -32,11 +32,14 @@ def build_rag_graph(vector_store: ChromaVectorStore):
     def generate(state: GraphState) -> GraphState:
         question = state["question"]
         docs = state.get("retrieved_docs", [])
-        answer = generate_answer(question=question, documents=docs)
+        answer, reasoning = generate_answer_with_reasoning(
+            question=question, documents=docs
+        )
         return {
             "question": question,
             "retrieved_docs": docs,
             "answer": answer,
+            "reasoning": reasoning,
         }
 
     def format_output(state: GraphState) -> GraphState:
@@ -47,8 +50,10 @@ def build_rag_graph(vector_store: ChromaVectorStore):
             "question": state["question"],
             "retrieved_docs": docs,
             "answer": state["answer"],
+            "reasoning": state.get("reasoning", ""),
             "formatted_response": {
                 "answer": state["answer"],
+                "reasoning": state.get("reasoning", ""),
                 "sources": formatted_sources,
             },
         }
