@@ -1,6 +1,46 @@
-# gitignore template for LangChain products, e.g., LangGraph, LangSmith
-# website: https://www.langchain.com/
-# website: https://www.langchain.com/langgraph
-
-# LangGraph
+# =========================
+# LangChain / LangGraph
+# =========================
 .langgraph_api/
+
+# =========================
+# Environment & Secrets
+# =========================
+.env
+.env.*
+*.env
+
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# =========================
+# IDE
+# =========================
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
+.DS_Store
+Thumbs.db
+!data/.gitkeep
+!data/uploads/.gitkeep
+!data/vectordb/.gitkeep
+chroma.sqlite3
+*.parquet
+*.tmp
+*.cache
+
+
+data/*
